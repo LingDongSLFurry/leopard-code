@@ -1,0 +1,25 @@
+# Python and local build dependencies
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+vendor/
+test-vendor/
+build/
+dist/
+*.egg-info/
+*.pyz
+*.tar.gz
+
+# Local settings and conversation data
+.env
+.env.*
+!.env.example
+config.toml
+*.sqlite3
+*.sqlite3-*
+*.log
+.DS_Store

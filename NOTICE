@@ -1,0 +1,16 @@
+Leopard Code
+
+The interactive slash-command parser and command catalog were adapted
+from OpenAI Codex (Apache License 2.0), revision
+f8cc658d4616a071489aa0d2d67a04b57cb20412.
+The adapted code is written in Python and keeps a subset of the upstream commands.
+The API adapters, process runner, and package are Leopard Code implementations.
+See LICENSE-Codex and the source references in README.md.
+
+Upstream attribution:
+OpenAI Codex
+Copyright 2025 OpenAI
+
+This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
+Copyright (c) 2016-2022 Florian Dehau
+Copyright (c) 2023-2025 The Ratatui Developers
