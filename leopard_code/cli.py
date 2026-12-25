@@ -5,7 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import __version__, api
+from . import TRUST_NOTICE, __version__, api
 from .agent import Agent, AgentError, new_workspace
 from .capacity import discover
 from .config import (
@@ -14,6 +14,7 @@ from .config import (
 from .sessions import SessionError, Sessions
 from .tui import Display, clean, interactive, show_models, show_sessions
 from .types import Turn
+from .wizard import wizard
 
 
 def nonnegative(value: str) -> int:
@@ -24,7 +25,7 @@ def nonnegative(value: str) -> int:
 
 
 OPTIONS_WITH_VALUES = {"--config", "-m", "--model", "-C", "--cd", "--max-steps", "--shell-timeout"}
-COMMANDS = {"chat", "exec", "e", "models", "config", "doctor", "sessions", "resume"}
+COMMANDS = {"chat", "exec", "e", "models", "config", "doctor", "sessions", "resume", "setup"}
 
 
 def global_options(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -43,6 +44,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         prog="leopard-code", parents=[common], allow_abbrev=False,
         usage="%(prog)s [选项] [提示词]\n       %(prog)s [选项] 命令 [参数]",
         description="Leopard Code：在终端里与可调用 Bash 的 AI 模型协作。",
+        epilog=TRUST_NOTICE,
     )
     root.add_argument("-V", "--version", action="version", version=f"Leopard Code {__version__}")
     subs = root.add_subparsers(dest="action", title="命令")
@@ -56,12 +58,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     run.add_argument("-q", "--quiet", action="store_true", help="只输出最终回复和错误")
     run.add_argument("prompt", nargs="*", help="提示词；- 从标准输入读取")
     subs.add_parser("models", parents=[common], allow_abbrev=False, help="列出模型配置")
+    subs.add_parser("setup", parents=[common], allow_abbrev=False, help="打开模型配置向导")
     doctor = subs.add_parser("doctor", parents=[common], allow_abbrev=False, help="检查安装和模型配置")
     doctor.add_argument("--live", action="store_true", help="实际向选中的模型发送一条测试请求")
     cfg = subs.add_parser("config", parents=[common], allow_abbrev=False, help="管理 TOML 配置")
     cs = cfg.add_subparsers(dest="config_action", required=True, title="配置命令")
     cs.add_parser("path", help="显示配置文件路径")
     cs.add_parser("init", help="创建配置模板")
+    cs.add_parser("wizard", aliases=["setup"], help="打开模型配置向导")
     workspace = cs.add_parser("workspace", help="显示或设置会话总目录")
     workspace.add_argument("directory", nargs="?", help="新会话的父目录")
     window = cs.add_parser("context", help="查询模型 API 报告的上下文窗口")
@@ -85,7 +89,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     remove = cs.add_parser("remove", help="删除模型配置")
     remove.add_argument("name")
 
-    for cfg_parser in (choose, add, remove, workspace, window, *[cs.choices[x] for x in ("path", "init")]):
+    for cfg_parser in (choose, add, remove, workspace, window, *[cs.choices[x] for x in ("path", "init", "wizard")]):
         cfg_parser.add_argument("--config", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
     argv = list(argv)
@@ -185,9 +189,22 @@ def main(argv: list[str] | None = None) -> int:
     display = Display(quiet=getattr(args, "quiet", False), no_color=getattr(args, "no_color", False))
     try:
         path = config_path(getattr(args, "config", None))
+        if args.action == "setup" or getattr(args, "config_action", None) in {"wizard", "setup"}:
+            wizard(path)
+            return 0
         if args.action == "config":
             return config_command(args, path)
         cfg = load(path)
+        terminal = sys.stdin.isatty() and sys.stdout.isatty()
+        if (args.action == "chat" and terminal and not path.exists() and not hasattr(args, "model")
+                and args.prompt != ["-"]):
+            try:
+                cfg.models[cfg.default].key()
+            except ConfigError:
+                result = wizard(path)
+                if not result:
+                    return 0
+                cfg, _ = result
         name = getattr(args, "model", None) or cfg.default
         if name not in cfg.models:
             raise ConfigError(f"未知模型配置：{name}。用 leopard-code models 查看。")
@@ -203,7 +220,6 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         resume = args.action == "resume"
         selector = args.prompt.pop(0) if resume and not args.last and args.prompt else "last"
-        terminal = sys.stdin.isatty() and sys.stdout.isatty()
         prompt = " ".join(args.prompt).strip()
         chat = args.action in {"chat", "resume"} and terminal and prompt != "-"
         if prompt == "-" or (not prompt and not sys.stdin.isatty()):

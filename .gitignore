@@ -12,6 +12,7 @@ build/
 dist/
 *.egg-info/
 *.pyz
+!bin/leopard-code.pyz
 *.tar.gz
 
 # Local settings and conversation data
@@ -19,6 +20,7 @@ dist/
 .env.*
 !.env.example
 config.toml
+keys/
 *.sqlite3
 *.sqlite3-*
 *.log

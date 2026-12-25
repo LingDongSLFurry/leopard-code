@@ -7,6 +7,7 @@ Ported to Python and simplified for Leopard Code under Apache-2.0.
 
 SLASH = {
     "model": "查看或切换模型",
+    "setup": "打开模型配置向导",
     "new": "新建会话和工作目录，保留屏幕内容",
     "resume": "查找并继续之前的会话",
     "status": "显示当前模型、目录和配置文件",

@@ -5,16 +5,19 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import __version__, shell
+from . import TRUST_NOTICE, __version__, shell
 from .agent import Agent, AgentError
 from .api import ApiError
 from .config import Config, ConfigError
 from .composer import INLINE, SLASH, parse_command
 from .sessions import SessionError, Sessions
 from .terminal_text import clean, duration, fit
+from .wizard import wizard
 
 
 def key_status(profile):
+    if profile.key_id:
+        return "本地密钥"
     if not profile.key_env:
         return "免密"
     return "已配置密钥" if os.getenv(profile.key_env, "").strip() else f"缺 {profile.key_env}"
@@ -160,11 +163,12 @@ def interactive(config: Config, active: str, agent: Agent, path: Path, first: st
     # Plain, line-oriented interface for terminals without cursor addressing.
     display.color = False
     display.banner(active, config.models[active].model, agent.cwd)
+    display.print(TRUST_NOTICE)
     display.replay(sessions)
     try:
         config.models[active].key()
     except ConfigError:
-        display.print(display.style("2", f"先设置 {config.models[active].key_env}，或用 /model 选择其他配置。"))
+        display.print(display.style("2", "用 /setup 配置密钥，或用 /model 选择其他配置。"))
 
     def save_session():
         try:
@@ -244,6 +248,13 @@ def interactive(config: Config, active: str, agent: Agent, path: Path, first: st
                     display.banner(active, config.models[active].model, agent.cwd)
                     display.replay(sessions)
             except SessionError as exc:
+                display.error(exc)
+        elif word == "setup":
+            try:
+                if result := wizard(path):
+                    config, active = result
+                    save_session()
+            except (OSError, ConfigError) as exc:
                 display.error(exc)
         elif word == "model":
             if not arg:

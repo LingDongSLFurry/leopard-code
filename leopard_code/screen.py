@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from prompt_toolkit import Application
+from prompt_toolkit.application import run_in_terminal
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.cursor_shapes import CursorShape
 from prompt_toolkit.document import Document
@@ -22,14 +23,15 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_bell_environment_variable, get_term_environment_variable
 
-from . import __version__
+from . import TRUST_NOTICE, __version__
 from .agent import Agent
 from .composer import SLASH, INLINE, parse_command
-from .config import Config
+from .config import Config, ConfigError
 from .job import Job
 from .sessions import SessionError, Sessions
 from .terminal_text import Row, Transcript, cells, duration, fit, pair, single, span
 from .tui import short_path, key_status
+from .wizard import wizard
 
 PALETTE = {
     "brand": "bold #e5a54b", "accent": "bold #37b5b0", "strong": "bold",
@@ -471,6 +473,8 @@ class Screen:
             self.reset_session(clear=word == "clear")
         elif word == "resume":
             self.resume(arg)
+        elif word == "setup":
+            self.app.create_background_task(self.configure())
         elif word == "model":
             if not arg:
                 self.set_text("/model ")
@@ -521,6 +525,19 @@ class Screen:
                 self.log.add(str(exc), "error")
         else:
             self.log.add(f"未知命令 /{word}，用 /help 查看命令。", "error")
+
+    async def configure(self):
+        try:
+            result = await run_in_terminal(lambda: wizard(self.path))
+            if result:
+                self.config, self.active = result
+                self.save_session()
+                self.notice = f"当前模型：{self.active} · {single(self.profile.model)}"
+            else:
+                self.notice = "已取消配置"
+        except (OSError, ConfigError) as exc:
+            self.log.add(str(exc), "error", "  × ")
+        self.app.invalidate()
 
     async def show_context(self, profile, name, workspace):
         # Metadata lookup must never block input, cancellation, or resize.
@@ -637,6 +654,8 @@ class Screen:
         def start():
             if self.sessions.revision:
                 self.replay()
+            else:
+                self.log.add(TRUST_NOTICE, "muted", "  ! ", "brand")
             if initial:
                 self.log.gap()
                 self.log.add(initial, "strong", "› ", "brand")

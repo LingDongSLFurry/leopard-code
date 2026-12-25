@@ -266,6 +266,24 @@ class SteeringTest(TerminalCase):
         url = f"http://127.0.0.1:{server.server_port}/v1"
         return Config("test", {"test": make_profile("chat", "fixture", url, "", timeout=15)})
 
+    def test_setup_inside_chat_preserves_conversation_and_updates_model(self):
+        self.mode = "normal"
+        self.send("旧会话内容\r")
+        self.wait_for("已按新要求完成", absent=["思考中", "正在回复"])
+        self.send("/setup\r")
+        self.wait_for("选择服务")
+        from leopard_code.config import load
+        url = load(self.path).models["test"].base_url
+        self.send(f"1\r{url}\r1\r")
+        self.wait_for("模型 ID")
+        self.send("updated-id\rupdated\ry\rn\r")
+        self.wait_for("当前模型：updated")
+        self.assertIn("旧会话内容", self.view)
+        self.assertIn("updated-id", self.view)
+        self.assert_bottom()
+        self.assertEqual(load(self.path).default, "updated")
+        self.assertEqual(len(self.seen), 1)
+
     def test_redirect_before_response_headers(self):
         self.mode = "blocked"
         self.send("原始目标\r")

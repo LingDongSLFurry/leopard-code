@@ -30,7 +30,7 @@ def main():
             write(archive, "__main__.py", b"from leopard_code.cli import main\nraise SystemExit(main())\n")
             for path in sorted((root / "leopard_code").glob("*.py")):
                 write(archive, path.relative_to(root).as_posix(), path.read_bytes())
-            for name in ("README.md", "LICENSE-Codex", "NOTICE"):
+            for name in ("README.md", "LICENSE", "third_party/LICENSE-Codex", "NOTICE"):
                 write(archive, name, (root / name).read_bytes())
             for path in sorted(options.vendor.rglob("*")):
                 relative = path.relative_to(options.vendor)

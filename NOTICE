@@ -1,11 +1,20 @@
 Leopard Code
 
+Original Leopard Code contributions are distributed under the MIT License
+(see LICENSE). Third-party components retain their respective licenses.
+
 The interactive slash-command parser and command catalog were adapted
 from OpenAI Codex (Apache License 2.0), revision
 f8cc658d4616a071489aa0d2d67a04b57cb20412.
 The adapted code is written in Python and keeps a subset of the upstream commands.
 The API adapters, process runner, and package are Leopard Code implementations.
-See LICENSE-Codex and the source references in README.md.
+See third_party/LICENSE-Codex for the Apache license. Source files:
+https://github.com/openai/codex/blob/f8cc658d4616a071489aa0d2d67a04b57cb20412/codex-rs/tui/src/slash_command.rs
+https://github.com/openai/codex/blob/f8cc658d4616a071489aa0d2d67a04b57cb20412/codex-rs/tui/src/bottom_pane/prompt_args.rs
+https://github.com/openai/codex/blob/f8cc658d4616a071489aa0d2d67a04b57cb20412/codex-rs/tui/src/bottom_pane/chat_composer/slash_input.rs
+
+The executable includes prompt_toolkit and wcwidth. See the license files
+under the corresponding .dist-info directories in the executable archive.
 
 Upstream attribution:
 OpenAI Codex

@@ -24,6 +24,13 @@ NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*\Z")
 ENV = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*\Z")
 
 
+def key_path(key_id: str) -> Path:
+    if not isinstance(key_id, str) or not re.fullmatch("[0-9a-f]{32}", key_id):
+        raise ConfigError("本地密钥标识无效。")
+    root = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return root / "leopard-code" / "keys" / key_id
+
+
 @dataclass(frozen=True)
 class Profile:
     api: str
@@ -34,8 +41,17 @@ class Profile:
     max_tokens: int | None = None
     effort: str | None = None
     timeout: float = 120
+    key_id: str | None = None
 
     def key(self) -> str:
+        if self.key_id:
+            try:
+                value = key_path(self.key_id).read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError):
+                value = ""
+            if not value:
+                raise ConfigError("无法读取本地密钥，请运行 leopard-code setup 重新配置。")
+            return value
         if not self.key_env:
             return ""
         value = os.getenv(self.key_env, "").strip()
@@ -62,7 +78,7 @@ def config_path(override: str | None = None) -> Path:
 def make_profile(
     api: str, model: str, base_url: str | None = None, key_env: str | None = None,
     stream: bool = True, max_tokens: int | None = None,
-    effort: str | None = None, timeout: float = 120,
+    effort: str | None = None, timeout: float = 120, key_id: str | None = None,
 ) -> Profile:
     if not isinstance(api, str) or api not in DEFAULTS:
         raise ConfigError("api 必须是 chat、responses、anthropic 或 gemini。")
@@ -70,7 +86,13 @@ def make_profile(
         raise ConfigError("model 必须是服务商提供的模型 ID。")
     base, env = DEFAULTS[api]
     url = base if base_url is None else base_url
-    env = env if key_env is None else key_env
+    if key_id is not None:
+        key_path(key_id)
+        if key_env:
+            raise ConfigError("不能同时使用本地密钥和环境变量。")
+        env = ""
+    elif key_env is not None:
+        env = key_env
     if not isinstance(url, str):
         raise ConfigError("base_url 必须是服务的 HTTP(S) API 根地址。")
     try:
@@ -94,7 +116,7 @@ def make_profile(
         raise ConfigError("effort 仅适用于 chat 和 responses；模型也必须支持所选档位。")
     if type(timeout) not in (int, float) or not 1 <= timeout <= 3600:
         raise ConfigError("timeout 必须是 1–3600 秒。")
-    return Profile(api, model.strip(), url.rstrip("/"), env, stream, max_tokens, effort, timeout)
+    return Profile(api, model.strip(), url.rstrip("/"), env, stream, max_tokens, effort, timeout, key_id)
 
 
 def presets() -> Config:
@@ -153,7 +175,7 @@ def save(path: Path, config: Config) -> None:
         return json.dumps(value, ensure_ascii=False).replace("\x7f", r"\u007f")
 
     lines = [
-        "# Leopard Code — 密钥请放在 key_env 指定的环境变量里。",
+        "# Leopard Code — key_env 为环境变量名，key_id 为向导生成的本地密钥标识。",
         "# base_url 是 API 根地址；无需填写 /responses 或 /chat/completions。",
         f"default = {literal(config.default)}",
         f"workspace_root = {literal(config.workspace_root)}",
