@@ -11,6 +11,7 @@ from .capacity import discover
 from .config import (
     DEFAULTS, ConfigError, config_path, load, make_profile, presets, save, validate_name,
 )
+from .images import prompt_turn
 from .sessions import SessionError, Sessions
 from .tui import Display, clean, interactive, show_models, show_sessions
 from .types import Turn
@@ -24,7 +25,7 @@ def nonnegative(value: str) -> int:
     return number
 
 
-OPTIONS_WITH_VALUES = {"--config", "-m", "--model", "-C", "--cd", "--max-steps", "--shell-timeout"}
+OPTIONS_WITH_VALUES = {"--config", "-m", "--model", "-C", "--cd", "--max-steps", "--shell-timeout", "-i", "--image"}
 COMMANDS = {"chat", "exec", "e", "models", "config", "doctor", "sessions", "resume", "setup"}
 
 
@@ -47,6 +48,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         epilog=TRUST_NOTICE,
     )
     root.add_argument("-V", "--version", action="version", version=f"Leopard Code {__version__}")
+    root.add_argument("-i", "--image", action="append", default=[], metavar="PATH", help="附加图片，可多次使用")
     subs = root.add_subparsers(dest="action", title="命令")
     chat = subs.add_parser("chat", parents=[common], allow_abbrev=False, help="进入交互界面（默认）")
     chat.add_argument("prompt", nargs="*", help="可选初始提示词")
@@ -57,6 +59,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     run = subs.add_parser("exec", aliases=["e"], parents=[common], allow_abbrev=False, help="运行一次任务")
     run.add_argument("-q", "--quiet", action="store_true", help="只输出最终回复和错误")
     run.add_argument("prompt", nargs="*", help="提示词；- 从标准输入读取")
+    for command in (chat, resume, run):
+        command.add_argument("-i", "--image", dest="attachments", action="append", default=[],
+                             metavar="PATH", help="附加图片，可多次使用")
     subs.add_parser("models", parents=[common], allow_abbrev=False, help="列出模型配置")
     subs.add_parser("setup", parents=[common], allow_abbrev=False, help="打开模型配置向导")
     doctor = subs.add_parser("doctor", parents=[common], allow_abbrev=False, help="检查安装和模型配置")
@@ -104,6 +109,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             break
         idx += 2 if arg in OPTIONS_WITH_VALUES else 1
     args = root.parse_args(argv)
+    args.image.extend(getattr(args, "attachments", []))
     if args.action is None:
         args.action, args.prompt = "chat", []
     return args
@@ -221,10 +227,11 @@ def main(argv: list[str] | None = None) -> int:
         resume = args.action == "resume"
         selector = args.prompt.pop(0) if resume and not args.last and args.prompt else "last"
         prompt = " ".join(args.prompt).strip()
+        images = args.image
         chat = args.action in {"chat", "resume"} and terminal and prompt != "-"
-        if prompt == "-" or (not prompt and not sys.stdin.isatty()):
+        if prompt == "-" or (not prompt and not images and not sys.stdin.isatty()):
             prompt = sys.stdin.read().strip()
-        if not chat and not prompt and not resume:
+        if not chat and not prompt and not images and not resume:
             raise ConfigError("请提供提示词，或用 leopard-code exec - 从标准输入读取。")
         project = Path(args.cd).expanduser().resolve(strict=True) if hasattr(args, "cd") else None
         if project is not None and not project.is_dir():
@@ -238,9 +245,10 @@ def main(argv: list[str] | None = None) -> int:
             name = sessions.restore(selector, agent, cfg, model=getattr(args, "model", None), cwd=project)
         elif project is not None:
             agent.cwd = project
+        first = prompt_turn(prompt, project or Path.cwd(), paths=images) if prompt or images else None
         if chat:
-            return interactive(cfg, name, agent, path, prompt, getattr(args, "no_color", False), sessions)
-        if not prompt:
+            return interactive(cfg, name, agent, path, first, getattr(args, "no_color", False), sessions)
+        if not first:
             Display(interactive=True).replay(sessions)
             return 0
         if not display.quiet:
@@ -248,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
             if sessions.notice:
                 display.print(sessions.notice)
         try:
-            agent.submit(prompt, name, cfg.models[name], display, dialogue=sessions.pending)
+            agent.submit(first, name, cfg.models[name], display, dialogue=sessions.pending)
         finally:
             if sessions.pending:
                 sessions.save(agent, name)

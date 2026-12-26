@@ -56,9 +56,46 @@ def tool_definition(api: str) -> dict:
     return {"type": "function", "function": base} if api == "chat" else {"type": "function", "strict": False, **base}
 
 
+def content(turn: Turn, wire: str):
+    if not turn.images and wire in ("chat", "responses"):
+        return turn.text
+    if wire == "gemini":
+        parts = [{"text": turn.text}]
+    else:
+        parts = [{"type": "input_text" if wire == "responses" else "text", "text": turn.text}]
+    for image in turn.images:
+        if wire == "gemini":
+            parts.append({"inlineData": {"mimeType": image.mime, "data": image.data}})
+        elif wire == "anthropic":
+            parts.append({"type": "image", "source": {
+                "type": "base64", "media_type": image.mime, "data": image.data}})
+        else:
+            url = f"data:{image.mime};base64,{image.data}"
+            if wire == "chat":
+                parts.append({"type": "image_url", "image_url": {"url": url}})
+            else:
+                parts.append({"type": "input_image", "image_url": url})
+    return parts
+
+
+def image_turns(history: list[Turn]):
+    # Tool messages must be contiguous and some providers accept only text in
+    # results. Present snapshots after the whole batch, never between call IDs.
+    pending = []
+    for turn in history:
+        if pending and turn.role != "tool":
+            yield Turn("user", "Shell images: " + ", ".join(i.name for i in pending), images=pending)
+            pending = []
+        yield turn
+        if turn.role == "tool":
+            pending.extend(turn.images)
+    if pending:
+        yield Turn("user", "Shell images: " + ", ".join(i.name for i in pending), images=pending)
+
+
 def chat_messages(history: list[Turn], origin: str) -> list:
     output = []
-    for turn in history:
+    for turn in image_turns(history):
         if turn.role == "assistant" and turn.origin == origin:
             output.append(turn.native)
         elif turn.role == "assistant" and turn.calls:
@@ -69,13 +106,13 @@ def chat_messages(history: list[Turn], origin: str) -> list:
         elif turn.role == "tool":
             output.append({"role": "tool", "tool_call_id": turn.result_for.id, "content": turn.text})
         else:
-            output.append({"role": turn.role, "content": turn.text})
+            output.append({"role": turn.role, "content": content(turn, "chat")})
     return output
 
 
 def response_items(history: list[Turn], origin: str) -> list:
     output = []
-    for turn in history:
+    for turn in image_turns(history):
         if turn.role == "assistant" and turn.origin == origin:
             output.extend(turn.native)
         elif turn.role == "assistant":
@@ -86,14 +123,14 @@ def response_items(history: list[Turn], origin: str) -> list:
         elif turn.role == "tool":
             output.append({"type": "function_call_output", "call_id": turn.result_for.id, "output": turn.text})
         else:
-            output.append({"role": "user", "content": turn.text})
+            output.append({"role": "user", "content": content(turn, "responses")})
     return output
 
 
 def block_messages(history: list[Turn], origin: str, gemini: bool) -> list:
     output = []
     provider_calls = set()
-    for turn in history:
+    for turn in image_turns(history):
         if turn.role == "assistant":
             role = "model" if gemini else "assistant"
             if turn.origin == origin:
@@ -110,7 +147,7 @@ def block_messages(history: list[Turn], origin: str, gemini: bool) -> list:
         else:
             role = "user"
             if turn.role != "tool":
-                blocks = [{"text": turn.text}] if gemini else [{"type": "text", "text": turn.text}]
+                blocks = content(turn, "gemini" if gemini else "anthropic")
             else:
                 call = turn.result_for
                 if gemini:
@@ -437,7 +474,13 @@ def generate(profile: Profile, origin: str, system: str, history: list[Turn], em
             emit(text)
 
     def scrub(message: str) -> str:
-        return message.replace(key, "[API key]") if key else message
+        if key:
+            message = message.replace(key, "[API key]")
+        if any(t.images for t in history):
+            message = re.sub(r"data:image/[^\s\"']+|[A-Za-z0-9+/]{100,}={0,2}", "[图片]", message)
+            if re.search(r"image|multimodal|vision|图片|多模态", message, re.I):
+                message += "。请确认模型支持图片输入，并检查图片格式和大小。"
+        return message
 
     chat = ChatText(push, preview) if profile.api == "chat" else None
     try:

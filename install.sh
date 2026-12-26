@@ -2,8 +2,8 @@
 # Linux installer. Keep the release and the repository mirror byte-identical.
 set -euo pipefail
 
-version=1.7.0
-app_digest=e2bf8b3f3ea59be979666ec45d463ea757c3121f75bea795aa96cdca997090db
+version=1.8.0
+app_digest=0084b32bc163033108fb35eec10863baf20c03c2ded0188d181852007d7a62e9
 repo=LingDongSLFurry/leopard-code
 target_dir=${LEOPARD_BIN_DIR:-"$HOME/.local/bin"}
 data_dir=${XDG_DATA_HOME:-"$HOME/.local/share"}/leopard-code

@@ -27,7 +27,7 @@ def turn_size(turn: Turn) -> int:
     # for whichever is larger without charging for the same content twice.
     normal = estimate(turn.text) + sum(24 + estimate(c.arguments) for c in turn.calls)
     native = estimate(api.encode(turn.native)) if turn.native else 0
-    return 12 + max(normal, native)
+    return 12 + max(normal, native) + sum(image.tokens for image in turn.images)
 
 
 def usage(system: str, history: list[Turn]) -> int:
@@ -68,6 +68,7 @@ def batches(history: list[Turn]):
 def trim_results(group, capacity):
     if len(group) == 1:
         return group
+    capacity -= sum(im.tokens for turn in group[1:] for im in turn.images)
     each = (capacity - turn_size(group[0])) // (len(group) - 1) - 80
     if each < 32:
         return group
@@ -135,11 +136,16 @@ def compact(profile: Profile, origin: str, system: str, history: list[Turn], ui,
             continue
         if group[0].text.startswith(NOTE) and group[0].role == "user":
             break
+        # A new screenshot hasn't reached the model yet. Keep it and all
+        # matching tool results together, even when the text needs trimming.
+        fresh_images = not tail and any(t.images for t in group[1:])
+        if fresh_images:
+            tail_cap = max(tail_cap, available - note_cap - 48)
         size = sum(map(turn_size, group))
         if size > tail_cap - spent and not spent and len(group) > 1:
             group = trim_results(group, tail_cap)
             size = sum(map(turn_size, group))
-        if spent + size > tail_cap:
+        if spent + size > tail_cap and not fresh_images:
             break
         groups.pop()
         tail.append(group)

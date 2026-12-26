@@ -14,7 +14,7 @@ from uuid import uuid4
 from .agent import Agent
 from .config import Config
 from .terminal_text import single
-from .types import Call, Turn
+from .types import Call, Image, Turn
 
 
 class SessionError(Exception):
@@ -47,6 +47,7 @@ def pack(history: list[Turn]) -> str:
 def unpack(raw: str) -> list[Turn]:
     history, waiting = [], []
     for data in json.loads(raw):
+        data["images"] = [Image(**image) for image in data.get("images", [])]
         data["calls"] = [Call(**c) for c in data["calls"]]
         if data["result_for"] is not None:
             data["result_for"] = Call(**data["result_for"])

@@ -11,6 +11,7 @@ from multiprocessing.connection import Connection
 from . import shell
 from .agent import Agent, Redirect
 from .config import Profile
+from .types import Turn
 
 
 class Reporter:
@@ -74,7 +75,7 @@ class Reporter:
         pass  # Already streamed by the API adapter.
 
 
-def run_turn(pipe: Connection, agent: Agent, name: str, profile: Profile, text: str, local: bool):
+def run_turn(pipe: Connection, agent: Agent, name: str, profile: Profile, text: str | Turn, local: bool):
     # This worker owns the blocking request; the terminal stays responsive
     # even during DNS, long tool calls or a slow stream.
     history = agent.history
@@ -115,7 +116,7 @@ class Job:
         self.worker = ctx.Process(target=run_turn, args=(writer, agent, name, profile, text, local), daemon=True)
         self.notify = notify
         self.local = local
-        self.pending: list[str] = []
+        self.pending: list[Turn] = []
         self.loop = asyncio.get_running_loop()
         self.ready = self.cancelled = False
         try:
@@ -134,7 +135,7 @@ class Job:
             except ProcessLookupError:
                 pass
 
-    def steer(self, text):
+    def steer(self, text: Turn):
         # Wake once per batch. The worker pulls the text when ready, so
         # even a long paste during a shell command cannot fill the pipe.
         self.pending.append(text)

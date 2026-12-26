@@ -27,10 +27,12 @@ from . import TRUST_NOTICE, __version__
 from .agent import Agent
 from .composer import SLASH, INLINE, parse_command
 from .config import Config, ConfigError
+from .images import ImageError, check_size, clipboard_image, prompt_turn
 from .job import Job
 from .sessions import SessionError, Sessions
 from .terminal_text import Row, Transcript, cells, duration, fit, pair, single, span
 from .tui import short_path, key_status
+from .types import Turn
 from .wizard import wizard
 
 PALETTE = {
@@ -71,6 +73,9 @@ class Screen:
         self.preview = ""
         self.brief = ""
         self.clear_pending = False
+        self.pasted = {}
+        self.clip_id = 0
+        self.pasting = False
         self.started = 0.0
         self.last_key = time.monotonic()
         self.notice = ""
@@ -116,6 +121,8 @@ class Screen:
         self.menu_index, self.dismissed = 0, False
         self.notice = ""
         self.brief = ""
+        if not self.editor.text:
+            self.pasted.clear()
         if not self.editor.text.startswith("/resume "):
             self.library = None
 
@@ -269,6 +276,9 @@ class Screen:
 
         @kb.add("enter")
         def enter(event):
+            if self.pasting:
+                self.notice = "正在读取剪贴板，请稍候"
+                return
             choices = self.options()
             line = self.editor.text.rstrip()
             if choices and (self.menu_index or line == "/" or self.editor.text.startswith(("/model ", "/resume "))
@@ -277,6 +287,31 @@ class Screen:
                 if line == "/cd":
                     self.set_text("/cd ")
                     return
+            if line == "/paste":
+                self.editor.reset()
+                self.paste()
+                return
+            if line.strip() and not line.startswith("!") and not parse_command(line):
+                if self.job and self.job.cancelled:
+                    return
+                try:
+                    turn = prompt_turn(line.strip(), self.agent.cwd, pasted=self.pasted)
+                except ImageError as exc:
+                    self.notice = single(str(exc))
+                    self.log.add(str(exc), "error", "  × ")
+                    return
+                self.editor.reset(append_to_history=True)
+                self.edited(None)
+                self.preview = ""
+                self.log.top = None
+                self.log.finish()
+                self.log.gap()
+                self.log.add(turn.text, "strong", "› ", "brand")
+                if self.job:
+                    self.job.steer(turn)
+                else:
+                    self.start(turn, False)
+                return
             if self.job:
                 if line == "/clear" and self.reset_session(clear=True):
                     self.clear_pending = True
@@ -286,21 +321,16 @@ class Screen:
                     self.clear_view()
                 elif self.job.cancelled or not line.strip():
                     return
-                elif parse_command(line) or line.startswith("!"):
-                    self.notice = "请在任务结束后执行此命令"
                 else:
-                    self.editor.reset(append_to_history=True)
-                    self.edited(None)
-                    self.preview = ""
-                    self.log.top = None
-                    self.log.finish()
-                    self.log.gap()
-                    self.log.add(line.strip(), "strong", "› ", "brand")
-                    self.job.steer(line.strip())
+                    self.notice = "请在任务结束后执行此命令"
                 return
             self.editor.reset(append_to_history=bool(line.strip()))
             self.edited(None)
             self.dispatch(line)
+
+        @kb.add("c-v")
+        def paste(event):
+            self.paste()
 
         @kb.add("tab")
         def tab(event):
@@ -374,6 +404,27 @@ class Screen:
 
     def set_text(self, text: str):
         self.editor.document = Document(text, len(text))
+
+    def paste(self):
+        if not self.pasting:
+            self.pasting = True
+            self.notice = "正在读取剪贴板"
+            self.app.create_background_task(self.read_clipboard())
+
+    async def read_clipboard(self):
+        try:
+            image = await asyncio.to_thread(clipboard_image)
+            self.pasted = {key: value for key, value in self.pasted.items()
+                           if f"[粘贴图片 {key}]" in self.editor.text}
+            check_size([*self.pasted.values(), image])
+            self.clip_id += 1
+            self.pasted[str(self.clip_id)] = image
+            self.editor.insert_text(f"[粘贴图片 {self.clip_id}] ")
+        except ImageError as exc:
+            self.notice = single(str(exc))
+        finally:
+            self.pasting = False
+            self.app.invalidate()
 
     def clear_view(self):
         self.log.clear()
@@ -457,12 +508,11 @@ class Screen:
             return
         parsed = parse_command(line)
         if not parsed:
-            local = line.startswith("!")
-            text = line[1:].lstrip() if local else line.strip()
+            text = line[1:].lstrip()
             if text:
                 self.log.gap()
-                self.log.add(text, "strong", "$ " if local else "› ", "brand")
-                self.start(text, local)
+                self.log.add(text, "strong", "$ ", "brand")
+                self.start(text, True)
             return
         word, arg = parsed
         if arg and word in SLASH and word not in INLINE:
@@ -490,6 +540,7 @@ class Screen:
             for name, hint in SLASH.items():
                 self.log.add(hint, "", f"  /{name:<8} ", "accent")
             self.log.add("直接执行本地 Bash", "", "  !命令      ", "accent")
+            self.log.add('用 @截图.png 或 @"含空格的路径.png" 附图，可一次发送多张。', "muted")
             self.log.add("任务运行时按 Enter 可补充指令", "muted")
             self.log.add("Ctrl+L 只清屏 · Ctrl+C 停止任务 · Ctrl+D 退出", "muted")
             self.log.add("PgUp / PgDn 翻页 · End 回到底部", "muted")
@@ -578,6 +629,10 @@ class Screen:
         status = "超时" if result["timed_out"] else f"退出 {result['exit_code']}"
         self.log.add(f"{status} · {duration(result['duration_s'])}", "muted",
                      "  ✓ " if ok else "  × ", "ok" if ok else "error")
+        for name in result.get("images", []):
+            self.log.add(name, "muted", "  ↳ 图片 · ")
+        for error in result.get("image_errors", []):
+            self.log.add(error, "error", "  × ")
 
     def hide_brief(self, line):
         if self.brief == line:
@@ -645,7 +700,9 @@ class Screen:
             elif job.pending:
                 # A local !command has no model loop. A model may also finish
                 # just as Enter is pressed, before it can pull the last batch.
-                self.start("\n\n".join(job.pending), False, continuing=not job.local)
+                followup = Turn("user", "\n\n".join(t.text for t in job.pending),
+                                images=[im for t in job.pending for im in t.images])
+                self.start(followup, False, continuing=not job.local)
             elif self.brief:
                 asyncio.get_running_loop().call_later(3, self.hide_brief, self.brief)
         self.app.invalidate()
@@ -658,7 +715,7 @@ class Screen:
                 self.log.add(TRUST_NOTICE, "muted", "  ! ", "brand")
             if initial:
                 self.log.gap()
-                self.log.add(initial, "strong", "› ", "brand")
+                self.log.add(initial.text, "strong", "› ", "brand")
                 self.start(initial, False)
 
         try:

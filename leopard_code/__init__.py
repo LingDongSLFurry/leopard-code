@@ -1,6 +1,6 @@
 """Leopard Code: a terminal agent for tool-capable models."""
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 TRUST_NOTICE = (
     "模型直接以当前用户权限操作主机，无命令安全审查、人工确认或内置沙箱。"

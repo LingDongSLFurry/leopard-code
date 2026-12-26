@@ -10,9 +10,11 @@ from .agent import Agent, AgentError
 from .api import ApiError
 from .config import Config, ConfigError
 from .composer import INLINE, SLASH, parse_command
+from .images import ImageError, clipboard_image, prompt_turn
 from .sessions import SessionError, Sessions
 from .terminal_text import clean, duration, fit
 from .wizard import wizard
+from .types import Turn
 
 
 def key_status(profile):
@@ -121,6 +123,10 @@ class Display:
             return
         status = "超时" if result["timed_out"] else f"退出 {result['exit_code']}"
         self.print(self.style("2", f"    {status} · {duration(result['duration_s'])}"))
+        for name in result.get("images", []):
+            self.print("    图片 · " + clean(name))
+        for error in result.get("image_errors", []):
+            self.print(self.style("31", "    " + clean(error)))
         if self.interactive:
             lines = clean(result["output"]).rstrip().splitlines()
             for line in lines[:3]:
@@ -153,7 +159,7 @@ def show_sessions(sessions: Sessions, display: Display):
         display.print(clean(entry.label()))
 
 
-def interactive(config: Config, active: str, agent: Agent, path: Path, first: str,
+def interactive(config: Config, active: str, agent: Agent, path: Path, first: Turn | None,
                 no_color: bool, sessions: Sessions) -> int:
     display = Display(interactive=True, no_color=no_color)
     if os.getenv("TERM", "") not in {"dumb", "unknown"}:
@@ -178,20 +184,20 @@ def interactive(config: Config, active: str, agent: Agent, path: Path, first: st
             return False
         return True
 
-    def send(prompt: str) -> None:
+    def send(prompt: str | Turn) -> None:
         try:
             agent.submit(prompt, active, config.models[active], display, dialogue=sessions.pending)
         except KeyboardInterrupt:
             display.end_reply()
             display.print("已中断。")
-        except (ApiError, AgentError, ConfigError) as exc:
+        except (ApiError, AgentError, ConfigError, ImageError) as exc:
             display.error(exc)
         finally:
             if sessions.pending:
                 save_session()
 
     if first:
-        display.print("› " + clean(first))
+        display.print("› " + clean(first.text))
         send(first)
 
     while True:
@@ -229,6 +235,16 @@ def interactive(config: Config, active: str, agent: Agent, path: Path, first: st
             for name, hint in SLASH.items():
                 display.print(f"  /{name:<8} {hint}")
             display.print("  !命令 在本地执行 Bash；Ctrl+C 停止当前操作。")
+            display.print('  @截图.png 或 @"含空格的路径.png" 添加图片。')
+        elif word == "paste":
+            try:
+                image = clipboard_image()
+                caption = input("已添加剪贴板图片，输入说明后回车发送：")
+                send(prompt_turn("[粘贴图片 1] " + caption, agent.cwd, pasted={"1": image}))
+            except ImageError as exc:
+                display.error(exc)
+            except (EOFError, KeyboardInterrupt):
+                display.print("已取消。")
         elif word in {"new", "clear"}:
             if sessions.pending and not save_session():
                 continue

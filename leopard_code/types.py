@@ -13,6 +13,14 @@ class Call:
     provider_id: str = ""
 
 
+@dataclass(frozen=True)
+class Image:
+    name: str
+    mime: str
+    data: str = field(repr=False)
+    tokens: int = 1024
+
+
 @dataclass
 class Turn:
     role: str
@@ -21,3 +29,4 @@ class Turn:
     result_for: Call | None = None
     native: Any = None
     origin: str = ""
+    images: list[Image] = field(default_factory=list)

@@ -1,5 +1,6 @@
 """Drive a real PTY, checking rendered rows after escape sequences and reflow."""
 import fcntl
+import base64
 import json
 import os
 import pty
@@ -19,6 +20,7 @@ from pathlib import Path
 from leopard_code import __version__
 from leopard_code.config import Config, make_profile, presets, save
 from leopard_code.terminal_text import duration
+from test_images import PNG
 
 try:
     import pyte
@@ -53,7 +55,8 @@ class TerminalCase(unittest.TestCase):
         self.proc = subprocess.Popen(
             [*argv, *args], stdin=slave, stdout=slave, stderr=slave,
             env={**os.environ, "TERM": "xterm-256color", "PROMPT_TOOLKIT_NO_CPR": "1",
-                 "LEOPARD_CODE_CONFIG": str(self.path), "XDG_STATE_HOME": self.tmp.name},
+                 "LEOPARD_CODE_CONFIG": str(self.path), "XDG_STATE_HOME": self.tmp.name,
+                 **getattr(self, "extra_env", {})},
         )
         os.close(slave)
         self.addCleanup(self.close)
@@ -218,6 +221,11 @@ class TimerTest(unittest.TestCase):
 
 class SteeringTest(TerminalCase):
     def config(self):
+        # Keep the PTY independent of desktop packages and the user's clipboard.
+        helper = Path(self.tmp.name) / "wl-paste"
+        helper.write_text("#!/bin/sh\nprintf '%s' " + PNG + " | base64 -d\n")
+        helper.chmod(0o755)
+        self.extra_env = {"PATH": self.tmp.name + os.pathsep + os.environ["PATH"], "WAYLAND_DISPLAY": "test"}
         self.seen = []
         self.release = threading.Event()
         case = self
@@ -265,6 +273,38 @@ class SteeringTest(TerminalCase):
         self.addCleanup(self.release.set)
         url = f"http://127.0.0.1:{server.server_port}/v1"
         return Config("test", {"test": make_profile("chat", "fixture", url, "", timeout=15)})
+
+    def test_paste_shortcut_and_image_steering(self):
+        self.mode = "blocked"
+        self.send("先看这张图\x16")
+        self.wait_for("[粘贴图片 1]")
+        self.assertFalse(self.seen)
+        self.assert_bottom()
+        self.send("\r")
+        self.wait_until(lambda: bool(self.seen), "Missing pasted image")
+        self.assertTrue(self.seen[0][-1]["content"][-1]["image_url"]["url"].endswith(PNG))
+        self.send("/paste\r")
+        self.wait_for("[粘贴图片 2]")
+        self.send("按这个改\r")
+        self.wait_for("已按新要求完成")
+        self.assertEqual(len(self.seen[1]), 2)
+        self.assertIn("按这个改", self.seen[1][-1]["content"][0]["text"])
+        self.assertTrue(self.seen[1][-1]["content"][1]["image_url"]["url"].endswith(PNG))
+        self.assertNotIn(PNG.encode(), self.raw)
+        self.assert_bottom()
+
+    def test_missing_image_can_be_corrected_without_losing_draft(self):
+        self.mode = "normal"
+        self.send("@图.png 检查布局\r")
+        self.wait_for("找不到图片")
+        self.assertIn("检查布局", self.screen.display[-1])
+        self.assertFalse(self.seen)
+        workspace, = self.root.iterdir()
+        (workspace / "图.png").write_bytes(base64.b64decode(PNG))
+        self.send("\r")
+        self.wait_for("已按新要求完成")
+        self.assertEqual(len(self.seen), 1)
+        self.assertTrue(self.seen[0][-1]["content"][1]["image_url"]["url"].endswith(PNG))
 
     def test_setup_inside_chat_preserves_conversation_and_updates_model(self):
         self.mode = "normal"

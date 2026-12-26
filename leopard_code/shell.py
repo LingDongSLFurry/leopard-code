@@ -19,6 +19,9 @@ SHELL_TOOL = {
             "cmd": {"type": "string", "description": "Bash command or script"},
             "cwd": {"type": "string", "description": "Optional directory, relative to the agent workspace or absolute"},
             "timeout": {"type": "integer", "description": "Optional timeout in seconds; 0 disables the timeout"},
+            "images": {"type": "array", "items": {"type": "string"},
+                       "description": "Image paths to inspect visually after the command, relative to cwd. "
+                                      "Use cmd ':' to view existing files."},
         },
         "required": ["cmd"],
         "additionalProperties": False,
@@ -49,13 +52,16 @@ class Capture:
         return (self.head + self.tail).decode("utf-8", "replace")
 
 
-def parse_args(arguments: str, workspace: Path, default_timeout: int) -> tuple[str, Path, int]:
+def parse_args(arguments: str, workspace: Path, default_timeout: int) -> tuple[str, Path, int, list[str]]:
     args = json.loads(arguments)
     if not isinstance(args, dict):
         raise ValueError("shell arguments must be an object")
-    if extra := set(args) - {"cmd", "cwd", "timeout"}:
+    if extra := set(args) - {"cmd", "cwd", "timeout", "images"}:
         raise ValueError(f"unknown shell arguments: {', '.join(sorted(extra))}")
-    cmd = args.get("cmd")
+    images = args.get("images", [])
+    if not isinstance(images, list) or any(not isinstance(p, str) or not p or "\0" in p for p in images):
+        raise ValueError("images must be an array of local image paths")
+    cmd = args.get("cmd", ":" if images else None)
     if not isinstance(cmd, str) or not cmd.strip() or "\0" in cmd:
         raise ValueError("cmd must be a non-empty Bash script")
     cwd = args.get("cwd")
@@ -65,7 +71,7 @@ def parse_args(arguments: str, workspace: Path, default_timeout: int) -> tuple[s
     timeout = args.get("timeout", default_timeout)
     if type(timeout) is not int or timeout < 0:
         raise ValueError("timeout must be a non-negative integer")
-    return cmd, path, timeout
+    return cmd, path, timeout, images
 
 
 def stop(proc: subprocess.Popen) -> None:
